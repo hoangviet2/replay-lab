@@ -35,7 +35,7 @@ Read `docs/ARCHITECTURE.md`, `docs/FLOWS.md` and `docs/design.md` before startin
 
 ## Tech stack
 - **Backend:** Python 3.12, `uv`, FastAPI, SQLAlchemy 2 + Alembic, Pydantic v2, `psycopg`
-- **Trading engine:** NautilusTrader (pin an exact version in `bot-runner/`)
+- **Trading engine:** NautilusTrader, pinned to `nautilus_trader==1.231.0` in `bot-runner/Dockerfile` and the `pyproject.toml` dev group (bump both together)
 - **Data:** Binance public data (data.binance.vision) for history; Binance websocket streams for live recording; Polars + Parquet
 - **DB:** PostgreSQL 16 (also used as the job queue, see below)
 - **Frontend:** React + TypeScript + Vite, Tailwind, TanStack Query, React Router, `lightweight-charts` (price/trades), Recharts (metrics)
@@ -84,7 +84,7 @@ replay-lab/
 
 ## Bot rules (what users must follow)
 - Exactly **one `.py` file**, max 200 KB.
-- Contains one class that subclasses `nautilus_trader.trading.strategy.Strategy` and one `StrategyConfig` subclass. Class names are given in the template.
+- Contains one class that subclasses `nautilus_trader.trading.strategy.Strategy` and one `StrategyConfig` subclass, named `BotStrategy` and `BotConfig` as in `templates/bot_template.py`.
 - Instruments allowed: `BTCUSDT.SIM`, `ETHUSDT.SIM` (spot, our simulated venue).
 - Starting balance: 100,000 USDT. No leverage, no shorting in v1.
 - Allowed imports: Python stdlib (math, statistics, collections, dataclasses, datetime, decimal), `numpy`, `pandas`, `nautilus_trader`. Anything else is rejected.
@@ -94,8 +94,8 @@ replay-lab/
 ## Simulated venue (bot-runner/venue.py)
 - Nautilus `BacktestEngine` with venue `SIM`, `OmsType.NETTING`, `AccountType.CASH`.
 - Fees: 10 bps taker, 10 bps maker (configurable).
-- Latency model: 50 ms base, seeded jitter.
-- Fill model: market orders fill against book top + slippage when size exceeds top size; limit orders use Nautilus fill model with `prob_fill_on_limit < 1` (conservative), seeded.
+- Latency model: 50 ms base, plus 0–20 ms jitter drawn once per run from the seed (Nautilus latency is fixed per run).
+- Fill model: market orders fill against book top + slippage when size exceeds top size; limit orders use Nautilus fill model with `prob_fill_on_limit = 0.5` (conservative), seeded.
 - Data fed: trade ticks + quote ticks (top of book) from our Parquet files.
 
 ## Run modes
@@ -159,6 +159,7 @@ Mount the bot file and the needed Parquet files **read-only**. Mount one writabl
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build   # local dev: http://localhost, Postgres on 127.0.0.1:5432
 docker compose up -d --build                                                    # VM/production: real domain, HTTPS
 docker compose exec api alembic upgrade head
+docker build -t replay-lab/bot-runner bot-runner
 uv run python -m collector.history --symbols BTCUSDT,ETHUSDT --days 30
 uv run pytest -q
 cd web && npm install && npm run dev
