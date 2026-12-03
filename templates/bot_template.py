@@ -3,8 +3,8 @@
 # Bot rules:
 # - Exactly one .py file, at most 200 KB.
 # - Keep the class names BotStrategy and BotConfig (one of each).
-# - Instruments: BTCUSDT.SIM and ETHUSDT.SIM (spot, our simulated venue).
-# - You start with 100,000 USDT. No leverage and no shorting: you can only
+# - Instruments: BTC-USD.SIM and ETH-USD.SIM (spot, our simulated venue).
+# - You start with 100,000 USD. No leverage and no shorting: you can only
 #   sell what you hold.
 # - At most 2 open orders per instrument, at most 10 orders per second.
 # - Allowed imports: math, statistics, collections, dataclasses, datetime,

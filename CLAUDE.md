@@ -86,8 +86,8 @@ replay-lab/
 ## Bot rules (what users must follow)
 - Exactly **one `.py` file**, max 200 KB.
 - Contains one class that subclasses `nautilus_trader.trading.strategy.Strategy` and one `StrategyConfig` subclass, named `BotStrategy` and `BotConfig` as in `templates/bot_template.py`.
-- Instruments allowed: `BTCUSDT.SIM`, `ETHUSDT.SIM` (spot, our simulated venue).
-- Starting balance: 100,000 USDT. No leverage, no shorting in v1.
+- Instruments allowed: `BTC-USD.SIM`, `ETH-USD.SIM` (spot, our simulated venue).
+- Starting balance: 100,000 USD. No leverage, no shorting in v1.
 - Allowed imports: Python stdlib (math, statistics, collections, dataclasses, datetime, decimal), `numpy`, `pandas`, `nautilus_trader`. Anything else is rejected.
 - Max 2 open orders per instrument, max order rate 10/sec.
 - The bot must not read files, open sockets or spawn processes. The sandbox enforces this anyway; static checks just give users friendly errors.

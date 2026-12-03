@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from nautilus_trader.backtest.engine import BacktestEngine
 from nautilus_trader.backtest.models import FillModel, LatencyModel
-from nautilus_trader.model.currencies import BTC, ETH, USDT
+from nautilus_trader.model.currencies import BTC, ETH, USD
 from nautilus_trader.model.enums import AccountType, OmsType
 from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
 from nautilus_trader.model.instruments import CurrencyPair
@@ -20,12 +20,12 @@ VENUE_NAME = "SIM"
 # wallet. CASH: you can only spend what you hold, so no leverage.
 OMS_TYPE = OmsType.NETTING
 ACCOUNT_TYPE = AccountType.CASH
-STARTING_BALANCE_USDT = 100_000
+STARTING_BALANCE_USD = 100_000
 
 # Fees as a fraction of order value (0.001 = 10 bps = 0.1%). A maker adds
 # liquidity with a resting limit order; a taker removes it by crossing the
-# spread (market orders, marketable limits). Binance's base tier charges both
-# the same.
+# spread (market orders, marketable limits). We charge both the same flat
+# rate.
 MAKER_FEE = Decimal("0.001")
 TAKER_FEE = Decimal("0.001")
 
@@ -41,55 +41,37 @@ LATENCY_JITTER_MAX_MS = 20
 # optimistic "touch = fill" bug.
 PROB_FILL_ON_LIMIT = 0.5
 
-# Binance spot filters: tick = smallest price step, step = smallest size step.
-BTCUSDT_PRICE_PRECISION = 2
-BTCUSDT_TICK = "0.01"
-BTCUSDT_SIZE_PRECISION = 5
-BTCUSDT_STEP = "0.00001"
-ETHUSDT_PRICE_PRECISION = 2
-ETHUSDT_TICK = "0.01"
-ETHUSDT_SIZE_PRECISION = 4
-ETHUSDT_STEP = "0.0001"
+# Coinbase Exchange quote_increment (tick = smallest price step) and
+# base_increment (step = smallest size step), the same for BTC-USD and ETH-USD:
+# https://api.exchange.coinbase.com/products/BTC-USD (and .../ETH-USD).
+PRICE_PRECISION = 2
+TICK = "0.01"
+SIZE_PRECISION = 8
+STEP = "0.00000001"
 
 
 def make_instruments(
     maker_fee: Decimal = MAKER_FEE, taker_fee: Decimal = TAKER_FEE
 ) -> list[CurrencyPair]:
     venue = Venue(VENUE_NAME)
-    specs = [
-        (
-            "BTCUSDT",
-            BTC,
-            BTCUSDT_PRICE_PRECISION,
-            BTCUSDT_TICK,
-            BTCUSDT_SIZE_PRECISION,
-            BTCUSDT_STEP,
-        ),
-        (
-            "ETHUSDT",
-            ETH,
-            ETHUSDT_PRICE_PRECISION,
-            ETHUSDT_TICK,
-            ETHUSDT_SIZE_PRECISION,
-            ETHUSDT_STEP,
-        ),
-    ]
+    # Symbols are Coinbase product ids, as recorded by collector/live.py.
+    specs = [("BTC-USD", BTC), ("ETH-USD", ETH)]
     return [
         CurrencyPair(
             instrument_id=InstrumentId(Symbol(symbol), venue),
             raw_symbol=Symbol(symbol),
             base_currency=base,
-            quote_currency=USDT,
-            price_precision=price_precision,
-            size_precision=size_precision,
-            price_increment=Price.from_str(tick),
-            size_increment=Quantity.from_str(step),
+            quote_currency=USD,
+            price_precision=PRICE_PRECISION,
+            size_precision=SIZE_PRECISION,
+            price_increment=Price.from_str(TICK),
+            size_increment=Quantity.from_str(STEP),
             ts_event=0,
             ts_init=0,
             maker_fee=maker_fee,
             taker_fee=taker_fee,
         )
-        for symbol, base, price_precision, tick, size_precision, step in specs
+        for symbol, base in specs
     ]
 
 
@@ -114,7 +96,7 @@ def build_engine(
         Venue(VENUE_NAME),
         OMS_TYPE,
         ACCOUNT_TYPE,
-        [Money(STARTING_BALANCE_USDT, USDT)],
+        [Money(STARTING_BALANCE_USD, USD)],
         base_currency=None,
         fill_model=make_fill_model(seed),
         latency_model=make_latency_model(seed),
