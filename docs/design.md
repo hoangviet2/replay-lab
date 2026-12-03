@@ -1,7 +1,7 @@
 # Replay Lab — UI Design Brief (Crypto Bot Arena)
 
 ## Product
-Replay Lab is a web platform where people upload crypto trading bots and see how good they really are. Bots trade on a simulated exchange fed with real Binance market data (BTC, ETH). Each bot gets an analysis report and a leaderboard rank. The platform is built to separate real skill from luck: hidden test windows, forward tests on new data, and comparison with a random bot.
+Replay Lab is a web platform where people upload crypto trading bots and see how good they really are. Bots trade on a simulated exchange fed with real Coinbase market data (BTC, ETH). Each bot gets an analysis report and a leaderboard rank. The platform is built to separate real skill from luck: hidden test windows, forward tests on new data, and comparison with a random bot.
 
 **Users:** students and developers learning quantitative trading. Technical and curious, but not experts. The UI should teach: every metric has a plain-language explanation, and the app warns when a result looks suspicious.
 
