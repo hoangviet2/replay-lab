@@ -50,5 +50,5 @@ def test_bot_file_constructs(path: Path) -> None:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    config = module.BotConfig(instrument_id=InstrumentId.from_str("BTCUSDT.SIM"))
+    config = module.BotConfig(instrument_id=InstrumentId.from_str("BTC-USD.SIM"))
     module.BotStrategy(config)

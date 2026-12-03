@@ -4,8 +4,10 @@ from decimal import Decimal
 from pathlib import Path
 
 import venue
+from nautilus_trader.model.currencies import USD
 from nautilus_trader.model.enums import AccountType, OmsType
 from nautilus_trader.model.identifiers import InstrumentId, Venue
+from nautilus_trader.model.objects import Money
 
 MS = 1_000_000
 DOCKERFILE = Path(__file__).resolve().parent.parent / "bot-runner" / "Dockerfile"
@@ -15,7 +17,7 @@ def test_constants() -> None:
     assert venue.VENUE_NAME == "SIM"
     assert venue.OMS_TYPE == OmsType.NETTING
     assert venue.ACCOUNT_TYPE == AccountType.CASH
-    assert venue.STARTING_BALANCE_USDT == 100_000
+    assert venue.STARTING_BALANCE_USD == 100_000
     assert venue.MAKER_FEE == Decimal("0.001")
     assert venue.TAKER_FEE == Decimal("0.001")
     assert venue.BASE_LATENCY_MS == 50
@@ -25,16 +27,21 @@ def test_constants() -> None:
 
 def test_instruments() -> None:
     by_id = {str(i.id): i for i in venue.make_instruments()}
-    assert set(by_id) == {"BTCUSDT.SIM", "ETHUSDT.SIM"}
+    assert set(by_id) == {"BTC-USD.SIM", "ETH-USD.SIM"}
 
-    btc, eth = by_id["BTCUSDT.SIM"], by_id["ETHUSDT.SIM"]
-    assert (str(btc.base_currency), str(btc.quote_currency)) == ("BTC", "USDT")
-    assert (str(eth.base_currency), str(eth.quote_currency)) == ("ETH", "USDT")
-    assert (btc.price_precision, str(btc.price_increment)) == (2, "0.01")
-    assert (btc.size_precision, str(btc.size_increment)) == (5, "0.00001")
-    assert (eth.price_precision, str(eth.price_increment)) == (2, "0.01")
-    assert (eth.size_precision, str(eth.size_increment)) == (4, "0.0001")
+    btc, eth = by_id["BTC-USD.SIM"], by_id["ETH-USD.SIM"]
+    assert (str(btc.base_currency), str(btc.quote_currency)) == ("BTC", "USD")
+    assert (str(eth.base_currency), str(eth.quote_currency)) == ("ETH", "USD")
     for instrument in by_id.values():
+        assert str(instrument.raw_symbol) == instrument.id.symbol.value
+        assert (instrument.price_precision, str(instrument.price_increment)) == (
+            2,
+            "0.01",
+        )
+        assert (instrument.size_precision, str(instrument.size_increment)) == (
+            8,
+            "0.00000001",
+        )
         assert instrument.maker_fee == Decimal("0.001")
         assert instrument.taker_fee == Decimal("0.001")
 
@@ -70,9 +77,18 @@ def test_build_engine() -> None:
     assert Venue("SIM") in engine.list_venues()
     ids = {i.id for i in engine.cache.instruments()}
     assert ids == {
-        InstrumentId.from_str("BTCUSDT.SIM"),
-        InstrumentId.from_str("ETHUSDT.SIM"),
+        InstrumentId.from_str("BTC-USD.SIM"),
+        InstrumentId.from_str("ETH-USD.SIM"),
     }
+
+
+def test_starting_balance_is_usd() -> None:
+    engine = venue.build_engine(1)
+    # The SIM account is only registered once the engine runs; no data is
+    # loaded, so this just opens the account with its starting balance.
+    engine.run()
+    account = engine.cache.account_for_venue(Venue("SIM"))
+    assert account.starting_balances() == {USD: Money(100_000, USD)}
 
 
 def test_dockerfile_pin_matches_host() -> None:
