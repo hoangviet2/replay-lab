@@ -1,24 +1,28 @@
-"""Live Binance collector: trades + 1 s book-top snapshots to minute Parquet files.
+"""Live Coinbase collector: trades + 1 s book-top snapshots to minute Parquet files.
 
-One websocket carries four streams: BTCUSDT and ETHUSDT, each `@trade` and
-`@bookTicker`. Files (zstd Parquet, UTC dates and times):
+One websocket to the Coinbase Exchange public feed (no auth) carries two
+channels for BTC-USD and ETH-USD: `matches` (every trade) and `ticker` (best
+bid/ask with sizes). Files (zstd Parquet, UTC dates and times; SYMBOL is the
+Coinbase product id, e.g. BTC-USD):
 
     <root>/{SYMBOL}/trades/{YYYY-MM-DD}/{HHMM}.parquet   bucketed by ts_recv
     <root>/{SYMBOL}/quotes/{YYYY-MM-DD}/{HHMM}.parquet   bucketed by ts
     <root>/gaps.jsonl                                    one line per outage and stream
 
 trades: symbol Utf8, trade_id Int64, price Decimal(38, 8), qty Decimal(38, 8),
-        buyer_is_maker Boolean, ts_trade Int64, ts_event Int64, ts_recv Int64
+        buyer_is_maker Boolean, ts_trade Int64, ts_recv Int64
 quotes: symbol Utf8, ts Int64, bid_price, bid_qty, ask_price, ask_qty
-        Decimal(38, 8), update_id Int64, ts_recv Int64
+        Decimal(38, 8), update_id Int64 (ticker sequence), ts_recv Int64
 
-All timestamps are integer nanoseconds since the Unix epoch, UTC.
+All timestamps are integer nanoseconds since the Unix epoch, UTC. ts_trade is
+the exchange's match time; ts_recv is when this process received the message.
 
-Why snapshot the book top every second: `@bookTicker` fires on every change
-of the best bid/ask, often hundreds of times a second. Storing a snapshot on a
-fixed 1 s grid keeps the files small but still fine enough for realistic fills
-(a 30 s grid was too coarse). Each snapshot at second T holds the latest update
-received at or before T, so it never contains information from after T.
+Why snapshot the book top every second: the book top changes many times a
+second. Storing a snapshot on a fixed 1 s grid keeps the files small but still
+fine enough for realistic fills (a 30 s grid was too coarse). Each snapshot at
+second T holds the latest update received at or before T, so it never contains
+information from after T. Caveat: Coinbase sends `ticker` only when a trade
+happens, so between trades the stored book top can lag the real one.
 
 Why gaps matter: while the socket is down we miss trades and book changes. A
 backtest over that stretch would see a market that looks calmer than it was, so
@@ -34,8 +38,8 @@ import logging
 import os
 import signal
 import time
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -46,15 +50,18 @@ from websockets.asyncio.client import connect as ws_connect
 
 log = logging.getLogger("collector.live")
 
-SYMBOLS = ("BTCUSDT", "ETHUSDT")
+SYMBOLS = ("BTC-USD", "ETH-USD")
 KINDS = ("trades", "quotes")
-STREAM_URL = "wss://stream.binance.com:9443/stream?streams=" + "/".join(
-    f"{s.lower()}@{k}" for s in SYMBOLS for k in ("trade", "bookTicker")
+FEED_URL = "wss://ws-feed.exchange.coinbase.com"
+SUBSCRIBE = json.dumps(
+    {"type": "subscribe", "product_ids": SYMBOLS, "channels": ["matches", "ticker"]}
 )
+# Not data: the subscribe ack, and the one old trade Coinbase replays on
+# subscribe (it may predate this connection or duplicate one already stored).
+IGNORED_TYPES = ("subscriptions", "last_match")
 
 SEC_NS = 1_000_000_000
 MINUTE_NS = 60 * SEC_NS
-MS_NS = 1_000_000
 TICK_S = 1.0
 MAX_BACKOFF_S = 60.0
 
@@ -67,7 +74,6 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "qty": PRICE,
         "buyer_is_maker": pl.Boolean,
         "ts_trade": pl.Int64,
-        "ts_event": pl.Int64,
         "ts_recv": pl.Int64,
     },
     "quotes": {
@@ -87,7 +93,7 @@ Row = dict[str, Any]
 
 
 def _dec(value: object) -> Decimal:
-    """Parse a Binance decimal string exactly; refuse anything Decimal(38, 8) would round."""
+    """Parse a decimal string exactly; refuse anything Decimal(38, 8) would round."""
     if not isinstance(value, str):
         raise ValueError(f"expected a decimal string, got {value!r}")
     try:
@@ -100,10 +106,21 @@ def _dec(value: object) -> Decimal:
     return d
 
 
+def _ts_ns(value: object) -> int:
+    """Exact ns from an RFC 3339 UTC time like 2026-12-03T08:45:04.146485Z (no floats)."""
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ValueError(f"expected a UTC time string, got {value!r}")
+    whole, _, frac = value[:-1].partition(".")
+    if len(frac) > 9 or (frac and not frac.isdigit()):
+        raise ValueError(f"bad fractional seconds: {value!r}")
+    secs = int(datetime.fromisoformat(whole).replace(tzinfo=UTC).timestamp())
+    return secs * SEC_NS + int(frac.ljust(9, "0") or 0)
+
+
 def _symbol(data: dict[str, Any]) -> str:
-    sym = data["s"]
+    sym = data["product_id"]
     if sym not in SYMBOLS:
-        raise ValueError(f"unexpected symbol {sym!r}")
+        raise ValueError(f"unexpected product {sym!r}")
     return str(sym)
 
 
@@ -128,32 +145,38 @@ class Collector:
         self._snapshot(recv_ns - 1)
         try:
             msg = json.loads(raw)
-            stream, data = msg["stream"], msg["data"]
-            if stream.endswith("@trade"):
-                if not isinstance(data["m"], bool):
-                    raise ValueError(f"bad buyer_is_maker {data['m']!r}")
+            kind = msg["type"]
+            if kind == "match":
+                # Coinbase `side` is the maker's side: "buy" means the buyer
+                # was the resting order, i.e. the taker sold (a down-tick).
+                if msg["side"] not in ("buy", "sell"):
+                    raise ValueError(f"bad side {msg['side']!r}")
                 row = {
-                    "symbol": _symbol(data),
-                    "trade_id": int(data["t"]),
-                    "price": _dec(data["p"]),
-                    "qty": _dec(data["q"]),
-                    "buyer_is_maker": data["m"],
-                    "ts_trade": int(data["T"]) * MS_NS,
-                    "ts_event": int(data["E"]) * MS_NS,
+                    "symbol": _symbol(msg),
+                    "trade_id": int(msg["trade_id"]),
+                    "price": _dec(msg["price"]),
+                    "qty": _dec(msg["size"]),
+                    "buyer_is_maker": msg["side"] == "buy",
+                    "ts_trade": _ts_ns(msg["time"]),
                     "ts_recv": recv_ns,
                 }
                 self._add("trades", row, recv_ns)
-            elif stream.endswith("@bookTicker"):
-                self._books[_symbol(data)] = {
-                    "bid_price": _dec(data["b"]),
-                    "bid_qty": _dec(data["B"]),
-                    "ask_price": _dec(data["a"]),
-                    "ask_qty": _dec(data["A"]),
-                    "update_id": int(data["u"]),
+            elif kind == "ticker":
+                symbol = _symbol(msg)
+                book = {
+                    "bid_price": _dec(msg["best_bid"]),
+                    "bid_qty": _dec(msg["best_bid_size"]),
+                    "ask_price": _dec(msg["best_ask"]),
+                    "ask_qty": _dec(msg["best_ask_size"]),
+                    "update_id": int(msg["sequence"]),
                     "ts_recv": recv_ns,
                 }
-            else:
-                raise ValueError(f"unknown stream {stream!r}")
+                old = self._books.get(symbol)
+                if old is not None and book["update_id"] < old["update_id"]:
+                    raise ValueError("out-of-order ticker (older sequence)")
+                self._books[symbol] = book
+            elif kind not in IGNORED_TYPES:
+                raise ValueError(f"unexpected message type {kind!r}")
         except (ValueError, KeyError, TypeError) as e:
             log.warning("skipping bad message %r: %s", raw[:200], e)
 
@@ -243,14 +266,17 @@ class Connection(Protocol):
     async def recv(self) -> str | bytes: ...
 
 
-def connect_binance() -> AbstractAsyncContextManager[Connection]:
-    return ws_connect(STREAM_URL)
+@asynccontextmanager
+async def connect_coinbase() -> AsyncIterator[Connection]:
+    async with ws_connect(FEED_URL) as ws:
+        await ws.send(SUBSCRIBE)
+        yield ws
 
 
 async def run(
     core: Collector,
     clock: Callable[[], int] = time.time_ns,
-    connect: Callable[[], AbstractAsyncContextManager[Connection]] = connect_binance,
+    connect: Callable[[], AbstractAsyncContextManager[Connection]] = connect_coinbase,
     sleep: Callable[[float], Any] = asyncio.sleep,
 ) -> None:
     """Keep the stream open forever; reconnect with backoff; flush on cancel."""
@@ -292,7 +318,9 @@ async def _main(root: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Record Binance trades and book tops.")
+    parser = argparse.ArgumentParser(
+        description="Record Coinbase trades and book tops."
+    )
     parser.add_argument("--root", type=Path, default=Path("/data/market"))
     args = parser.parse_args()
     logging.basicConfig(
