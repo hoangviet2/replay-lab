@@ -1,6 +1,6 @@
 # Replay Lab — Architecture (final v1)
 
-Crypto bot competition platform. Users upload NautilusTrader bots; we run them in a sandbox on recorded Binance data, score them, and rank them.
+Crypto bot competition platform. Users upload NautilusTrader bots; we run them in a sandbox on recorded Coinbase data, score them, and rank them.
 
 ---
 
@@ -14,7 +14,7 @@ Crypto bot competition platform. Users upload NautilusTrader bots; we run them i
 | **Google Cloud: Cloud Storage** bucket `replay-lab-archive` | Nightly Postgres backups; market-data days archived before the cap deletes them | Cheap durable storage off the VM |
 | **Google Cloud: Artifact Registry** | Built Docker images (`api`, `worker`, `collector`, `bot-runner`, `caddy-web`) | The VM pulls images instead of building them |
 | **Google Cloud: Cloud Logging / Monitoring** (Ops Agent on VM) | VM CPU/RAM/disk metrics, container logs, alerts (disk > 85%, collector gap, VM down) | Know when something breaks |
-| **External: Binance** | Websocket streams (live trades + book ticker); data.binance.vision (historical trades for backfill) | Market data source |
+| **External: Coinbase Exchange** | Public websocket feed `wss://ws-feed.exchange.coinbase.com` (channels `matches` + `ticker`, no auth) | Live market data source (Binance.com blocks US IPs) |
 | **External: domain registrar / Cloud DNS** | `replaylab.yourdomain.com` → VM static IP | HTTPS with a real domain |
 
 Secrets (DB password, JWT secret) live in a `.env` file on the VM (`chmod 600`, never in git). Optional upgrade: Google Secret Manager.
@@ -46,7 +46,7 @@ Secrets (DB password, JWT secret) live in a `.env` file on the VM (`chmod 600`, 
 | `api` | `python:3.12-slim` + uv | FastAPI app: auth, uploads, results, leaderboard, websockets | 8000 (internal) |
 | `worker` | `python:3.12-slim` + uv + Docker SDK | Claims jobs from Postgres, launches sandbox containers, computes scores; built-in scheduler (hourly forward tests, nightly backups) | none |
 | `postgres` | `postgres:16` | All app data + job queue | 5432 (internal only) |
-| `collector` | `python:3.12-slim` + uv | Records Binance data 24/7, writes Parquet, enforces the storage cap | none |
+| `collector` | `python:3.12-slim` + uv | Records Coinbase data 24/7, writes Parquet, enforces the storage cap | none |
 | `docker-proxy` | `tecnativa/docker-socket-proxy` | Gives `worker` only the Docker API calls it needs (create/start/wait/remove containers) instead of the full Docker socket | internal |
 
 ### Short-lived (one per bot run, created by `worker`)
@@ -77,7 +77,7 @@ Worker concurrency: 3 sandbox runs at a time (leaves CPU for API, Postgres and c
 | Purpose | Library |
 |---|---|
 | Bot engine / simulated venue | NautilusTrader (exact version pinned in `bot-runner`) |
-| Live data | `websockets` (asyncio) → Binance spot streams `@trade` and `@bookTicker` |
+| Live data | `websockets` (asyncio) → Coinbase Exchange channels `matches` and `ticker` |
 | Storage format | Parquet written by Polars, zstd compression |
 | Data processing | Polars (fast), pandas/numpy (allowed inside bots) |
 | Metrics / stats | numpy, scipy (deflated Sharpe, bootstrap) |
@@ -122,12 +122,12 @@ Docker Engine, Docker Compose v2, gVisor, Caddy 2, GitHub Actions, Google Artifa
 7. `api` pushes status updates to the browser over `/ws/runs/{id}` (via Postgres `LISTEN/NOTIFY`).
 
 ### Flow C — Market data
-1. `collector` keeps one websocket open to Binance for BTCUSDT + ETHUSDT (`@trade`, `@bookTicker`).
-2. **Trades:** every trade kept. **Top of book:** latest value held in memory, snapshotted every **1 s**.
+1. `collector` keeps one websocket open to the Coinbase Exchange feed for BTC-USD + ETH-USD (`matches`, `ticker`). Files are stored under the Coinbase product id (`/data/market/BTC-USD/...`).
+2. **Trades:** every trade kept. **Top of book:** latest value held in memory, snapshotted every **1 s**. Coinbase sends `ticker` only on a trade, so between trades the book top can lag.
 3. Every 60 s: buffers flushed to a minute Parquet file (zstd).
 4. After midnight UTC: the day's minute files are compacted into one file per symbol/kind/day → row counts and gaps recorded in `datasets`.
 5. On disconnect: auto-reconnect with backoff; the collector appends the gap (one line per symbol/kind) to `/data/market/gaps.jsonl`. The sync from that file into `data_gaps` comes with compaction (step 4); from there the gap is shown in the UI coverage calendar. Windows that overlap a gap are never used for scoring.
-6. **History backfill (one-time):** trades from data.binance.vision. Book-top history isn't backfilled, so scoring windows only use days the collector recorded. **Start the collector as early as possible.**
+6. **History backfill (one-time) is an open question:** the planned source, data.binance.vision, is Binance data and no longer matches the live source (Coinbase). Whether to backfill, and from where, is undecided. Book-top history isn't backfilled, so scoring windows only use days the collector recorded. **Start the collector as early as possible.**
 
 ### Flow D — Storage cap and retention
 - Settings: `MARKET_DATA_CAP_GB` (default 50), `CAP_LOW_WATERMARK` (0.8).

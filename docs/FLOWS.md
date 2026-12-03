@@ -14,11 +14,11 @@ flowchart TB
     api <--> pg[("PostgreSQL<br/>Data + job queue")]
     worker["Worker<br/>Jobs, scheduler"] <--> pg
     worker -->|via docker-proxy| sandbox["Bot sandboxes<br/>gVisor, one per run"]
-    collector["Collector<br/>Binance to Parquet"] --> parquet[("/data/market<br/>Parquet files")]
+    collector["Collector<br/>Coinbase to Parquet"] --> parquet[("/data/market<br/>Parquet files")]
     parquet -->|read-only| sandbox
   end
 
-  binance["Binance<br/>Live trades, book top"] --> collector
+  coinbase["Coinbase Exchange<br/>Live trades, book top"] --> collector
   pg -->|nightly pg_dump| gcs[("Cloud Storage<br/>Backups, archived data")]
   collector -->|archive before delete| gcs
   users["Users' browsers"] --> caddy
@@ -55,7 +55,7 @@ flowchart TB
 ## 4. Market data + storage cap (Flow C + D)
 ```mermaid
 flowchart TB
-  bn["Binance websocket<br/>@trade, @bookTicker"] --> col["Collector<br/>all trades, 1 s book top"]
+  bn["Coinbase websocket<br/>matches, ticker"] --> col["Collector<br/>all trades, 1 s book top"]
   col --> min["Minute Parquet files<br/>every 60 s, zstd"]
   min --> day["Daily compaction<br/>one file per symbol/kind/day"]
   day --> ds[("datasets + data_gaps tables")]

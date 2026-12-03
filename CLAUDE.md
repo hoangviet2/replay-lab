@@ -2,7 +2,7 @@
 
 ## What this project is
 Replay Lab is a **simulated crypto exchange + bot competition platform**.
-Users upload a trading bot (one Python file written for NautilusTrader, following our template). We run it in a sandbox against real recorded Binance market data, fill its orders on a simulated venue, then score it and give the user an analysis report and a leaderboard rank.
+Users upload a trading bot (one Python file written for NautilusTrader, following our template). We run it in a sandbox against real recorded Coinbase market data, fill its orders on a simulated venue, then score it and give the user an analysis report and a leaderboard rank.
 
 It is a learning project for quantitative research. Honest results matter more than features. A bot that looks too good is a bug (or an overfit) until proven otherwise.
 
@@ -26,17 +26,18 @@ Read `docs/ARCHITECTURE.md`, `docs/FLOWS.md` and `docs/design.md` before startin
 - **Scale-up path (later, not now):** collector to its own small VM, Postgres to Cloud SQL, workers to more VMs.
 
 ## Market data decisions (final)
-- Source: Binance spot websocket `@trade` + `@bookTicker` for BTCUSDT and ETHUSDT.
+- Source: Coinbase Exchange public websocket (`wss://ws-feed.exchange.coinbase.com`, no auth), channels `matches` (every trade) + `ticker` (best bid/ask and sizes) for BTC-USD and ETH-USD. Binance.com was dropped: it blocks US IPs (HTTP 451) and the VM is in `us-west1`.
+- Coinbase sends `ticker` only when a trade happens, so between trades the recorded book top can lag the real one.
 - **All trades** recorded. **Top of book snapshotted every 1 s** (30 s was rejected: too coarse for realistic fills).
 - Minute Parquet files (zstd), compacted to one file per symbol/kind/day after midnight UTC.
 - **Storage cap:** `MARKET_DATA_CAP_GB` (default 50). When exceeded, archive the oldest **unpinned** day to Cloud Storage, delete locally, repeat until under 80% of the cap. Days used by backtest-suite windows are pinned and never deleted.
 - Gaps (disconnects) are recorded in `data_gaps`; windows overlapping a gap are never used for scoring.
-- One-time trade backfill from data.binance.vision; book-top history only exists from the day the collector starts.
+- Book-top history only exists from the day the collector starts. **Open question:** the history backfill from data.binance.vision is Binance data, which no longer matches the live source (Coinbase). Whether to backfill (and from where) is undecided.
 
 ## Tech stack
 - **Backend:** Python 3.12, `uv`, FastAPI, SQLAlchemy 2 + Alembic, Pydantic v2, `psycopg`
 - **Trading engine:** NautilusTrader, pinned to `nautilus_trader==1.231.0` in `bot-runner/Dockerfile` and the `pyproject.toml` dev group (bump both together)
-- **Data:** Binance public data (data.binance.vision) for history; Binance websocket streams for live recording; Polars + Parquet
+- **Data:** Coinbase Exchange websocket for live recording; Polars + Parquet. History source is an open question (data.binance.vision no longer matches)
 - **DB:** PostgreSQL 16 (also used as the job queue, see below)
 - **Frontend:** React + TypeScript + Vite, Tailwind, TanStack Query, React Router, `lightweight-charts` (price/trades), Recharts (metrics)
 - **Auth:** email + password (argon2) with JWT in httpOnly cookies; Google OAuth later
@@ -73,7 +74,7 @@ replay-lab/
 │   ├── run_backtest.py    # builds Nautilus BacktestEngine, loads user bot, writes results JSON
 │   └── venue.py           # SIM venue config: fees, latency, fill model, starting balance
 ├── collector/
-│   ├── live.py            # Binance websocket -> Parquet (trades + top of book)
+│   ├── live.py            # Coinbase websocket -> Parquet (trades + top of book)
 │   └── history.py         # download + normalize historical files
 ├── templates/
 │   └── bot_template.py    # the file users copy
@@ -145,7 +146,7 @@ Mount the bot file and the needed Parquet files **read-only**. Mount one writabl
 
 ## Milestones (in order; tests pass before moving on)
 - **M0 — Infra:** VM up, Docker + gVisor installed, Compose with caddy/api/postgres, HTTPS working on a domain, Alembic migrations run, nightly backup cron.
-- **M1 — Data:** `collector/live.py` records trades + 1 s book-top snapshots 24/7 (deploy this early: every day it runs is more usable data); minute files + daily compaction; `datasets` and `data_gaps` tables; storage cap with archive-then-delete and pinning; `history.py` backfills trades from data.binance.vision.
+- **M1 — Data:** `collector/live.py` records trades + 1 s book-top snapshots 24/7 (deploy this early: every day it runs is more usable data); minute files + daily compaction; `datasets` and `data_gaps` tables; storage cap with archive-then-delete and pinning; `history.py` backfill (source is an open question, see Market data decisions).
 - **M2 — Bot runner:** `bot-runner` image runs `example_bots/momentum.py` on a 10-min window and writes results JSON. Determinism test (run twice, identical).
 - **M3 — Worker + sandbox:** Postgres queue, sandbox launch with all limits, results saved to DB. Security tests: a bot that tries network, file reads, fork bomb and infinite loop must fail safely.
 - **M4 — API + auth + upload:** register/login, upload, static validation with friendly errors, quick test enqueued automatically.
