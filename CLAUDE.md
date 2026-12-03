@@ -156,7 +156,8 @@ Mount the bot file and the needed Parquet files **read-only**. Mount one writabl
 
 ## Commands
 ```
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build   # local dev: http://localhost, Postgres on 127.0.0.1:5432
+docker compose up -d --build                                                    # VM/production: real domain, HTTPS
 docker compose exec api alembic upgrade head
 docker build -t replay-lab/bot-runner bot-runner
 uv run python -m collector.history --symbols BTCUSDT,ETHUSDT --days 30

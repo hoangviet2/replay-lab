@@ -1,0 +1,22 @@
+# Local dev override: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+services:
+  caddy:
+    environment:
+      # Plain HTTP on any host: no certificate, no redirect to HTTPS.
+      SITE_ADDRESS: ":80"
+
+  api:
+    command: ["/app/.venv/bin/uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    volumes:
+      # Only ./api: mounting the repo would hide the image's .venv.
+      - ./api:/app/api
+
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # Same container path as the base file, so this replaces /data/postgres.
+      - pgdata_dev:/var/lib/postgresql/data
+
+volumes:
+  pgdata_dev:
