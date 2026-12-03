@@ -148,7 +148,7 @@ Docker Engine, Docker Compose v2, gVisor, Caddy 2, GitHub Actions, Google Artifa
 3. Health check `GET /api/health`; on failure, roll back to the previous image tag.
 
 ### Flow G — Backups
-- Nightly 03:00 UTC: worker runs `pg_dump` → gzip → Cloud Storage (`backups/postgres/`), keep 30 days (bucket lifecycle rule).
+- Nightly 03:00 UTC: a root cron job runs `infra/backup.sh` (the worker scheduler may call it later): `pg_dump` → gzip → Cloud Storage (`backups/postgres/`), keep 30 days (bucket lifecycle rule).
 - Restore drill once a month: restore the latest dump into a local Postgres container.
 
 ---
