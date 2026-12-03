@@ -9,22 +9,33 @@ Run these steps in order.
 
 ## 1. Create the VM, data disk and bucket
 
-Follow `docs/GETTING_STARTED.md` §4. One addition: the VM's service account needs **write** access to the bucket, otherwise backups fail to upload. GCE's default scopes only allow reading from Cloud Storage.
+Follow `docs/GETTING_STARTED.md` §4. One addition: the VM needs **write** access to the bucket, otherwise backups fail to upload. GCE's default scopes only allow reading from Cloud Storage.
 
-Either add `--scopes=cloud-platform` to the `gcloud compute instances create` command, or fix an existing VM (it must be stopped):
+Do **not** just give the default Compute Engine service account the `cloud-platform` scope. On many projects that account has `roles/editor`, and every container on the VM (including the internet-facing `api`) can fetch its token from the metadata server, so one SSRF or RCE would hand over the whole project. Instead, run the VM as a dedicated service account that can only write logs/metrics (for the Ops Agent) and objects in this one bucket:
+
+```bash
+PROJECT=$(gcloud config get-value project)
+SA=replay-vm@$PROJECT.iam.gserviceaccount.com
+gcloud iam service-accounts create replay-vm --display-name="replay-main VM"
+gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/logging.logWriter
+gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/monitoring.metricWriter
+gcloud storage buckets add-iam-policy-binding gs://<bucket> \
+  --member="serviceAccount:$SA" --role=roles/storage.objectAdmin
+```
+
+With a dedicated account, the `cloud-platform` scope is safe: the IAM roles above are what actually limit it. Either add `--service-account="$SA" --scopes=cloud-platform` to the `gcloud compute instances create` command, or switch an existing VM (it must be stopped):
 
 ```bash
 gcloud compute instances stop replay-main --zone=<zone>
-gcloud compute instances set-service-account replay-main --zone=<zone> --scopes=cloud-platform
+gcloud compute instances set-service-account replay-main --zone=<zone> \
+  --service-account="$SA" --scopes=cloud-platform
 gcloud compute instances start replay-main --zone=<zone>
 ```
 
-Then grant the service account write access on the bucket:
+The dumps hold user emails and password hashes, so also make sure the bucket can never be public:
 
 ```bash
-SA=$(gcloud compute instances describe replay-main --zone=<zone> --format='value(serviceAccounts[0].email)')
-gcloud storage buckets add-iam-policy-binding gs://<bucket> \
-  --member="serviceAccount:$SA" --role=roles/storage.objectAdmin
+gcloud storage buckets update gs://<bucket> --public-access-prevention --uniform-bucket-level-access
 ```
 
 ## 2. Get the repo onto the VM and run `setup_vm.sh`
@@ -105,7 +116,8 @@ The `matchesPrefix` is required: the same bucket also holds archived market data
 A backup you have never restored is not a backup. Once a month, restore the newest dump into a throwaway container:
 
 ```bash
-# Newest dump (names are YYYY-MM-DD, so they sort by date)
+# Newest dump (names are YYYY-MM-DD, so they sort by date); umask keeps it private
+umask 077
 latest=$(gcloud storage ls gs://<bucket>/backups/postgres/ | sort | tail -n 1)
 gcloud storage cp "$latest" /tmp/restore.sql.gz
 
