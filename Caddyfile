@@ -1,0 +1,13 @@
+# SITE_ADDRESS is the domain on the VM (automatic HTTPS) and ":80" in dev.
+{$SITE_ADDRESS} {
+	# handle blocks run in order of path specificity; without them Caddy's
+	# default directive order would run respond before reverse_proxy.
+	@backend path /api/* /ws/*
+	handle @backend {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		respond "Replay Lab: the web app is not built yet." 200
+	}
+}
