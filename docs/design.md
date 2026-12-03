@@ -27,7 +27,7 @@ Simple centered card: email, password, display name (sign up). Link to switch mo
 
 ### 3. Upload bot
 - Left: drag-and-drop zone for one `.py` file, bot name field, and a **Download template** link.
-- Right: "Bot rules" checklist (one file, allowed imports, BTCUSDT/ETHUSDT, 100k USDT start, no network).
+- Right: "Bot rules" checklist (one file, allowed imports, BTC-USD/ETH-USD, 100k USD start, no network).
 - After upload, show a **validation stepper**: Uploaded → Checking rules → Quick test (10-min window) → Active. Each step shows a spinner, a ✓ or a ✗.
 - Error state: a red panel listing each problem in plain language with a line number ("Line 12: `import requests` is not allowed. Bots can't use the internet.").
 
