@@ -67,10 +67,16 @@ BACKUP_BUCKET=replay-lab-archive-<unique-suffix>
 
 `backup.sh` reads only this one line from `.env`; it never loads the rest of the file.
 
+Also replace the placeholders the stack reads:
+
+- `SITE_ADDRESS`: the VM's domain (e.g. `replaylab.example.com`). Caddy gets an HTTPS certificate for it automatically, so its DNS record must already point at the VM.
+- `POSTGRES_PASSWORD`: a strong password, e.g. `openssl rand -hex 24`. Put the same password in `DATABASE_URL` (URL-encode it if it has special characters).
+- `JWT_SECRET`: generate one with `openssl rand -hex 32`.
+
 ## 4. Start the stack
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 docker compose exec api alembic upgrade head
 ```
 
