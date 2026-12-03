@@ -78,7 +78,7 @@ Worker concurrency: 3 sandbox runs at a time (leaves CPU for API, Postgres and c
 |---|---|
 | Bot engine / simulated venue | NautilusTrader (exact version pinned in `bot-runner`) |
 | Live data | `websockets` (asyncio) → Binance spot streams `@trade` and `@bookTicker` |
-| Storage format | Parquet via PyArrow, zstd compression |
+| Storage format | Parquet written by Polars, zstd compression |
 | Data processing | Polars (fast), pandas/numpy (allowed inside bots) |
 | Metrics / stats | numpy, scipy (deflated Sharpe, bootstrap) |
 
@@ -126,7 +126,7 @@ Docker Engine, Docker Compose v2, gVisor, Caddy 2, GitHub Actions, Google Artifa
 2. **Trades:** every trade kept. **Top of book:** latest value held in memory, snapshotted every **1 s**.
 3. Every 60 s: buffers flushed to a minute Parquet file (zstd).
 4. After midnight UTC: the day's minute files are compacted into one file per symbol/kind/day → row counts and gaps recorded in `datasets`.
-5. On disconnect: auto-reconnect with backoff; the gap is logged in `data_gaps` and shown in the UI coverage calendar. Windows that overlap a gap are never used for scoring.
+5. On disconnect: auto-reconnect with backoff; the collector appends the gap (one line per symbol/kind) to `/data/market/gaps.jsonl`. The sync from that file into `data_gaps` comes with compaction (step 4); from there the gap is shown in the UI coverage calendar. Windows that overlap a gap are never used for scoring.
 6. **History backfill (one-time):** trades from data.binance.vision. Book-top history isn't backfilled, so scoring windows only use days the collector recorded. **Start the collector as early as possible.**
 
 ### Flow D — Storage cap and retention

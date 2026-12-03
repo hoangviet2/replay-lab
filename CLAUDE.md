@@ -158,6 +158,7 @@ Mount the bot file and the needed Parquet files **read-only**. Mount one writabl
 ```
 docker compose up -d --build
 docker compose exec api alembic upgrade head
+uv run python -m collector.live --root /data/market
 uv run python -m collector.history --symbols BTCUSDT,ETHUSDT --days 30
 uv run pytest -q
 cd web && npm install && npm run dev
