@@ -16,6 +16,7 @@ dev = [
     "mypy>=1.11",
     "hypothesis>=6",
     "httpx>=0.27",
+    "nautilus_trader==1.231.0",
 ]
 
 [tool.uv]
@@ -31,8 +32,19 @@ select = ["E4", "E7", "E9", "F", "I"]
 python_version = "3.12"
 strict = true
 exclude = ['^\.worktrees/', '^\.venv/']
+mypy_path = "bot-runner"
+
+# NautilusTrader is compiled Cython without type stubs.
+[[tool.mypy.overrides]]
+module = ["nautilus_trader.*"]
+ignore_missing_imports = true
+
+# Bot files subclass Strategy/StrategyConfig, which are Any without stubs.
+[[tool.mypy.overrides]]
+module = ["bot_template", "momentum"]
+disallow_subclassing_any = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", "bot-runner"]
 norecursedirs = [".git", ".venv", ".worktrees"]
